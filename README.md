@@ -18,11 +18,22 @@
 
 ## Built by
 
-**[@nika427](https://github.com/nika427)** — I designed and built the product end to end: interface design, frontend, backend API, database, SEO and deployment.
+**[@nika427](https://github.com/nika427)** — I designed and built the product end to end: product design, frontend architecture, backend API, database, payment integrations, SEO infrastructure and deployment.
 
 ---
 
-## The problem
+## At a glance
+
+- A **production full-stack platform** combining a Georgian recipe library with a kitchen equipment shop — not a demo or a template.
+- **React 19 + Vite 6** single-page app with route-level code splitting, served alongside an **ASP.NET Core 8** API and **PostgreSQL** database.
+- **Real commerce**: cart, server-priced checkout, orders and payment gateway integrations with server-side callback verification.
+- **SEO built for a content business**: server-rendered HTML shells with structured data, a build-time prerender pipeline, dynamic sitemaps, internal-link graph and automatic Google indexing notifications.
+- **Admin CMS**: rich-text recipe editor, image upload pipeline, role-based access and per-page SEO controls.
+- **Security-minded backend**: JWT auth with live role checks, Google Sign-In verification, login rate limiting, HTML sanitization and race-free view tracking.
+
+---
+
+## The product
 
 Home cooks in Georgia look for traditional recipes in Georgian — but most recipe content online is scattered across social posts, badly formatted, or missing real measurements and techniques. Likás Receptebi brings that into one calm, fast place:
 
@@ -52,12 +63,13 @@ The whole experience is intentionally quiet and editorial: warm paper tones, ser
 - Product detail pages with product imagery and information.
 - Cart, checkout form and payment result handling.
 - Quick add-to-cart and persistent cart for signed-in users.
+- Order history for customers and order management for admins.
 
 ### Admin & content management
 
-- Protected admin panel for managing recipes, products, media and SEO fields.
-- **Rich-text recipe editor** with headings, lists, links and inline images.
-- **Image uploads** with automatic optimization and delivery.
+- Protected admin panel for managing recipes, products, orders, users, media and SEO fields.
+- **Rich-text recipe editor** (Tiptap) with headings, lists, links and inline images.
+- **Image uploads** stored on Cloudinary with automatic format/quality optimization and responsive URL transformations.
 - **SEO fields per recipe**: Meta Title, Meta Description and Focus Keyword, editable only by admins. Public pages fall back to the recipe title and short description when fields are empty; the focus keyword stays an internal admin tool and is never output in public HTML or structured data.
 - Account system with JWT sessions, BCrypt password hashing and Google Sign-In.
 
@@ -115,18 +127,21 @@ The collapsed description preview ends on a full text line — never slicing cha
 | **Frontend** | React 19, Vite 6, React Context, GSAP animations, Tiptap rich-text editor, custom CSS design system |
 | **Backend** | ASP.NET Core 8 Web API, Entity Framework Core 8, JWT authentication, Google Sign-In, BCrypt, HtmlSanitizer |
 | **Database** | PostgreSQL (Neon) |
+| **Payments** | Bank of Georgia (BOG) and TBC Bank payment gateway APIs |
 | **Media** | Cloudinary upload, transformation and delivery |
-| **SEO** | Custom prerender pipeline, dynamic metadata, sitemap generation |
+| **SEO** | Server-rendered route HTML, build-time prerender pipeline, structured data, dynamic sitemap, Google Indexing API |
 | **Hosting** | Render (API + static frontend served together) |
 
 ### Architecture
 
 ```mermaid
 flowchart LR
-    U[Visitor<br/>desktop or mobile] --> F[React SPA<br/>+ prerendered public pages]
+    U[Visitor<br/>desktop or mobile] --> F[React SPA<br/>+ server-rendered / prerendered HTML]
     F -->|JSON over HTTPS| A[ASP.NET Core 8 Web API]
     A --> D[(PostgreSQL<br/>Neon)]
     A --> C[Cloudinary<br/>image storage & delivery]
+    A --> P[Payment gateways<br/>BOG / TBC]
+    A --> G[Google Indexing API]
     ADM[Admin panel] --> F
 ```
 
@@ -137,58 +152,110 @@ flowchart LR
 
 ---
 
-## Engineering notes
+## Engineering highlights
 
-A few problems I enjoyed solving on this project.
+The interesting work was not making a page look nice — it was making a content-heavy, transactional site behave reliably in production.
 
-### 1. A description preview that never cuts a line in half
+### 1. SEO infrastructure that makes a React SPA behave like a server-rendered content site
 
-**Problem:** the recipe description sits beside the image column and collapses to the image's height. Clipping at that pixel height sliced the last visible line through the middle of its glyphs.
+**The challenge:** recipe and product pages need to be discoverable and richly represented in search results, but the UI is a client-rendered React app. A bare `<div id="root"></div>` gives search engines almost nothing.
 
-**Approach:** instead of clamping to a fixed pixel value, the preview measures the actually rendered line boxes using `Range.getClientRects()` across every text node (plus embedded media). It keeps only lines whose bottom edge fits inside the carousel height, then sets the wrapper's `max-height` to the bottom of the last fully visible line — with 4px of headroom for Georgian descenders and a hard cap above the next hidden line. A `ResizeObserver` on the wrapper, content and carousel, plus `document.fonts.ready`, re-measures when images load, fonts swap or the layout changes. Short descriptions that already fit are not clamped and get no toggle at all.
+**What I built:**
 
-**Result:** the preview always ends cleanly between lines, on every recipe and viewport, and the "მეტის ნახვა" button only appears when there is actually hidden content.
+- **Route-aware HTML rendering.** The backend serves fully-formed HTML for recipe, product and catalogue routes — with page-specific `<title>`, meta description, canonical URL, Open Graph/Twitter tags and `Recipe` / `Product` JSON-LD structured data (ingredients, instructions, prep time, yield, price).
+- **Build-time prerender pipeline.** A custom Node script runs after `vite build`: it fetches all recipes and products from the API (with retries and backoff), injects per-page metadata and JSON-LD into the Vite template, and writes static HTML files for every route.
+- **A real crawl graph, not just a sitemap.** Each prerendered page includes a no-JavaScript content fallback with the recipe/product content and internal links to related items and the full recipe index — so crawlers can follow links between pages instead of hitting dead-end leaves.
+- **Dynamic sitemap.** Generated at build time from the live API; utility routes (cart, checkout, login, profile) are marked `noindex` and excluded from the sitemap.
+- **Legacy URL consolidation.** Old English routes (`/recipes`, `/recipe/:slug`, `/shop`, etc.) permanently redirect (301) to the canonical Georgian paths so search rankings aren't split between duplicate URLs.
+- **Instant indexing notifications.** Creating or updating a recipe or product triggers the Google Indexing API in the background — fresh content is pushed to Google without waiting for a crawl.
 
-### 2. Predictable scroll position in a single-page app
+**Why it matters:** the site gets both worlds — an interactive SPA for visitors and complete, structured, crawlable HTML for search engines.
 
-**Problem:** because navigation is client-side, the window kept its previous scroll offset when moving between pages. Going from a long recipe to another page could drop you at the bottom. The same happened inside the recipe catalogue when changing page number or filters, since those update the URL in place without a route change.
+### 2. End-to-end checkout with Georgian payment gateways
 
-**Approach:** a layout effect keyed on the current route resets the window to the top before paint and disables browser scroll restoration. The recipes page has its own layout effect keyed on page, page size, category, difficulty, prep time, sort and search query, so every new slice of results starts at the top.
+**The challenge:** taking real payments means trusting nothing from the client and handling redirects, asynchronous callbacks and failed payments cleanly.
 
-**Result:** every page visit and every pagination/filter change lands at the top of the new view, regardless of where you came from.
+**What I built:**
 
-### 3. Deep links that behave like real pages
+- **Server-side pricing.** Checkout reads the user's cart on the server and computes the total from current database prices — the client never sends the amount. Product names and unit prices are snapshotted into `OrderItem` rows so historical orders stay accurate even if prices change later.
+- **Two payment providers.** Integrations for **Bank of Georgia (BOG)** and **TBC Bank** payment APIs: OAuth client-credential token exchange (with token caching), payment session creation with success/fail/callback URLs, and status polling.
+- **Untrusted callbacks verified server-side.** Payment callbacks only act as a notification — the backend re-queries the gateway for the authoritative payment status before marking an order as paid.
+- **Tamper-resistant order status links.** Anonymous order-status access uses a random 32-byte token whose SHA-256 hash is stored on the order and verified with a fixed-time comparison. Signed-in users are checked against the order owner.
+- **Order lifecycle.** Pending → paid → completed transitions, customer order history, and an admin order-management view.
 
-**Problem:** users share links like `/recepti/namtskhvari-shu` or `/produqti/aerogrili-hausberg-hb-2343`. On a client-rendered SPA a cold load could land on an empty shell or fail to find the item before the catalogue was fetched.
+**Why it matters:** the full purchase flow — cart, order creation, gateway redirect, callback, confirmation — is handled safely on the server, which is where commerce logic belongs.
 
-**Approach:** the app parses the path, fetches the requested recipe or product directly from the API, renders it immediately, and then hydrates the full catalogue in the background. Public pages are also pre-rendered so crawlers get real HTML and metadata.
+### 3. Race-free, per-viewer view counting in a single SQL statement
 
-**Result:** refreshed, shared or searched links open the right item right away — and navigation afterwards is instant because the catalogue is already loaded.
+**The challenge:** a naive `ViewCount++` inflates numbers on refresh; a naive "check then insert" race lets two concurrent first visits both pass the check or lose an increment.
 
-### 4. Honest view counts
+**What I built:** anonymous visitors get a stable random viewer ID; signed-in users are keyed by account. Recording a view is one PostgreSQL statement using a data-modifying CTE:
 
-**Problem:** a simple counter increments on every page load, so a single person refreshing the page can inflate a recipe's popularity.
+```sql
+WITH inserted AS (
+    INSERT INTO "RecipeViews" ("RecipeId", "ViewerKey")
+    VALUES (@recipeId, @viewerKey)
+    ON CONFLICT ("RecipeId", "ViewerKey") DO NOTHING
+    RETURNING 1
+)
+UPDATE "Recipes"
+SET "ViewCount" = "ViewCount" + 1
+WHERE "Id" = @recipeId AND EXISTS (SELECT 1 FROM inserted)
+```
 
-**Approach:** each browser gets a stable anonymous viewer key (or is tied to the signed-in account) and the backend records a view only once per viewer per recipe, storing the relationship in a `RecipeViews` table and keeping the displayed counter in sync.
+`ON CONFLICT DO NOTHING` makes repeat views a no-op, and because the insert and conditional increment happen in the same statement, concurrent first visits can't lose a count.
 
-**Result:** the "ნახვები" number reflects real reach, not reloads.
+**Why it matters:** accurate popularity data with no locks, no extra round-trips and no race conditions.
 
-### 5. SEO metadata controlled by editors, not templates
+### 4. Admin CMS with rich content and a media pipeline
 
-**Problem:** the site owner needs to tune titles and descriptions for search without touching code — and without accidentally exposing internal targeting notes.
+**The challenge:** a non-technical site owner needs to publish long-form recipes with photos and control search metadata, without being able to break the site or inject unsafe markup.
 
-**Approach:** every recipe has admin-only Meta Title, Meta Description and Focus Keyword fields. The public page renders meta title and description with fallbacks to the recipe title and short description; the focus keyword is never emitted in public HTML or JSON-LD. The prerender pipeline bakes the metadata into each generated page and regenerates the sitemap.
+**What I built:**
 
-**Result:** editors can optimize search snippets per recipe while public output stays clean and consistent.
+- **Role-based admin panel** covering recipes, products, orders, users and SEO fields.
+- **Tiptap rich-text editor** with a constrained toolbar (headings, lists, links, images) and structured metadata fields: category, difficulty, prep time, servings, equipment, short description, video.
+- **Server-side sanitization** of rich HTML on every create/update with `HtmlSanitizer` — stored content is safe regardless of what the editor sends.
+- **Image pipeline**: uploads go through the API to Cloudinary; a frontend helper rewrites delivery URLs with `f_auto,q_auto` and width/height transforms so cards and hero images load responsive, compressed formats automatically.
+- **SEO fields per recipe** with admin-only focus keywords that are never rendered publicly; public metadata falls back to recipe title and short description.
+
+**Why it matters:** content operations are fast for the editor and safe for the platform.
+
+### 5. Authentication and authorization that stays correct as roles change
+
+**The challenge:** JWT sessions are stateless by default, which makes role changes and account updates stale until the token expires.
+
+**What I built:**
+
+- **JWT authentication with live user checks.** On every authenticated request the API re-reads the user's current username and role from the database and builds the claims from that — so promoting, demoting or updating an account takes effect immediately without waiting for token expiry.
+- **BCrypt password hashing** and Google Sign-In with server-side Google ID-token verification.
+- **Rate-limited login, registration and Google sign-in** endpoints (fixed-window limiter keyed by IP) to slow credential stuffing.
+- **Environment-only secrets.** JWT keys, database URLs and gateway credentials come from environment configuration; startup fails fast if the JWT key is missing or too short.
+
+### 6. Build and deployment pipeline
+
+**The challenge:** a multi-page SEO site and an API need to ship together without manual steps or stale content.
+
+**What I built:**
+
+- A chained build pipeline: `prebuild` generates the sitemap from the live API → `vite build` compiles the SPA → `postbuild` prerenders every content page and syncs `dist/` into the backend's `wwwroot/`.
+- A single-origin deployment: ASP.NET Core serves the API and the built frontend together on Render, with a Dockerfile for reproducible builds.
+- Deep-link hydration: direct requests to `/recepti/:slug` or `/produqti/:slug` load the requested item immediately and hydrate the rest of the catalogue in the background, so shared links feel instant.
+
+### The last 5%: details that make it feel finished
+
+- **Line-accurate description previews.** The collapsed recipe description measures real rendered line boxes with `Range.getClientRects()` and clips at the bottom of the last complete line (with headroom for Georgian descenders), re-measuring when images load, fonts swap or the layout resizes. Short descriptions aren't clamped and show no toggle.
+- **Scroll behavior in a client-side app.** Route changes and recipe-catalogue pagination/filter changes reset scroll to the top before paint, so moving from a long page never drops you into the middle or bottom of the next one.
+- **Georgian-first UX.** All public UI copy is Georgian, including transliterated slugs for URLs (`/recepti/mandarinis-keksi`), and the layout is tested down to small mobile widths.
 
 ---
 
 ## What I learned
 
-- **Measure the browser, don't guess it.** Line clamping looked like a one-line CSS problem until real Georgian glyphs and changing image heights showed that only measured layout geometry is reliable. `Range.getClientRects()` plus observers made the preview robust.
-- **SPA navigation is more than routes.** Scroll position, history state, query-string driven filters and deep links all need explicit handling to feel like a normal website.
-- **SEO and SPA can cooperate.** Prerendering public routes with real metadata gives crawlers static HTML while keeping the interactive app for users.
-- **Owning the whole stack pays off.** Being able to change the API, the database query, the React component and the build pipeline together made small UX details (like a clean description cut) solvable end to end.
+- **Architecture is product.** SEO, payments, auth and content operations shaped the system far more than any UI component. Getting the boundaries right — API-owned pricing, server-owned metadata, database-enforced uniqueness — made everything else simpler.
+- **SEO and SPA can cooperate.** A prerender pipeline plus route-aware HTML lets a React app deliver complete, structured pages to crawlers while keeping client-side navigation fast for people.
+- **Data integrity belongs close to the data.** Moving unique view counting into one PostgreSQL statement removed an entire class of race conditions.
+- **Owning the whole stack pays off.** Being able to move between SQL, ASP.NET Core, React and the build pipeline made it possible to solve problems properly end to end instead of patching symptoms on one layer.
 
 ## Possible next steps
 
